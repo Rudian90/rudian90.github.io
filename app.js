@@ -298,33 +298,35 @@
 
   async function lookupBarcode(code) {
     let out = [], mbBusy = false;
+    // 1) Discogs først: har strekkoden for hver enkelt utgave
     try {
-      const data = await mb(`/release/?query=barcode:${encodeURIComponent(code)}&limit=10`);
-      const rels = (data.releases || []).filter((r) => r.barcode === code);
-      const seen = new Map();
-      for (const r of rels) {
-        const rg = r["release-group"] || {};
-        const key = rg.id || r.id;
-        if (seen.has(key)) continue;
-        seen.set(key, {
-          artist: credit(r["artist-credit"]), album: rg.title || r.title,
-          year: null, releaseYear: yearOf(r.date), format: fmtOf(r.media),
-          rgid: rg.id || null, relid: r.id,
-        });
-      }
-      out = [...seen.values()];
-      // Hent original utgivelsesår for albumet (første utgivelse)
-      for (const o of out.slice(0, 3)) {
-        if (!o.rgid) { o.year = o.releaseYear; continue; }
-        try { const rg = await mb(`/release-group/${o.rgid}`); o.year = yearOf(rg["first-release-date"]) || o.releaseYear; }
-        catch (e) { o.year = o.releaseYear; }
-      }
-    } catch (e) { if (e.message === "busy") mbBusy = true; }
+      out = await discogsBarcode(code);
+      for (const o of out.slice(0, 3)) { const y = await discogsOrigYear(o); if (y) o.year = y; }
+    } catch (e) {}
+    // 2) MusicBrainz
     if (!out.length) {
       try {
-        out = await discogsBarcode(code);
-        for (const o of out.slice(0, 3)) { const y = await discogsOrigYear(o); if (y) o.year = y; }
-      } catch (e) {}
+        const data = await mb(`/release/?query=barcode:${encodeURIComponent(code)}&limit=10`);
+        const rels = (data.releases || []).filter((r) => r.barcode === code);
+        const seen = new Map();
+        for (const r of rels) {
+          const rg = r["release-group"] || {};
+          const key = rg.id || r.id;
+          if (seen.has(key)) continue;
+          seen.set(key, {
+            artist: credit(r["artist-credit"]), album: rg.title || r.title,
+            year: null, releaseYear: yearOf(r.date), format: fmtOf(r.media),
+            rgid: rg.id || null, relid: r.id,
+          });
+        }
+        out = [...seen.values()];
+        // Hent original utgivelsesår for albumet (første utgivelse)
+        for (const o of out.slice(0, 3)) {
+          if (!o.rgid) { o.year = o.releaseYear; continue; }
+          try { const rg = await mb(`/release-group/${o.rgid}`); o.year = yearOf(rg["first-release-date"]) || o.releaseYear; }
+          catch (e) { o.year = o.releaseYear; }
+        }
+      } catch (e) { if (e.message === "busy") mbBusy = true; }
     }
     if (!out.length) {
       try {
@@ -351,27 +353,28 @@
       }));
     let strict = [], loose = [], apple = [], dz = [], dg = [], mbBusy = false;
     searchLog = [];
-    // 1) Nøyaktig søk
-    const parts = [];
-    if (album) parts.push(`releasegroup:"${luceneEsc(album)}"`);
-    if (artist) parts.push(`artist:"${luceneEsc(artist)}"`);
-    try { strict = mapRg(60)(await mb(`/release-group/?query=${encodeURIComponent(parts.join(" AND "))}&limit=12`)); }
-    catch (e) { mbBusy = e.message === "busy"; searchLog.push(mbBusy ? "MusicBrainz: travel" : "MusicBrainz: feil"); }
-    // 2) Løsere søk: ordene hver for seg, tåler skrivefeil
-    if (strict.length < 3 && !mbBusy) {
-      const words = (s) => s.split(/\s+/).filter(Boolean).map((w) => luceneEsc(w) + (w.length > 4 ? "~" : "")).join(" ");
-      const lp = [];
-      if (album) lp.push(`releasegroup:(${words(album)})`);
-      if (artist) lp.push(`artist:(${words(artist)})`);
-      try { loose = mapRg(50)(await mb(`/release-group/?query=${encodeURIComponent(lp.join(" AND "))}&limit=12`)); } catch (e) {}
+    // 1) Discogs først: fysiske utgaver, merket LP/CD
+    try { dg = await discogsSearch(artist, album); searchLog.push(`Discogs: ${dg.length}`); }
+    catch (e) { searchLog.push(`Discogs: ${e.message}`); }
+    // 2) MusicBrainz når Discogs gir få treff
+    if (dg.length < 3) {
+      // Nøyaktig søk
+      const parts = [];
+      if (album) parts.push(`releasegroup:"${luceneEsc(album)}"`);
+      if (artist) parts.push(`artist:"${luceneEsc(artist)}"`);
+      try { strict = mapRg(60)(await mb(`/release-group/?query=${encodeURIComponent(parts.join(" AND "))}&limit=12`)); }
+      catch (e) { mbBusy = e.message === "busy"; searchLog.push(mbBusy ? "MusicBrainz: travel" : "MusicBrainz: feil"); }
+      // Løsere søk: ordene hver for seg, tåler skrivefeil
+      if (strict.length < 3 && !mbBusy) {
+        const words = (s) => s.split(/\s+/).filter(Boolean).map((w) => luceneEsc(w) + (w.length > 4 ? "~" : "")).join(" ");
+        const lp = [];
+        if (album) lp.push(`releasegroup:(${words(album)})`);
+        if (artist) lp.push(`artist:(${words(artist)})`);
+        try { loose = mapRg(50)(await mb(`/release-group/?query=${encodeURIComponent(lp.join(" AND "))}&limit=12`)); } catch (e) {}
+      }
+      if (!mbBusy) searchLog.push(`MusicBrainz: ${strict.length + loose.length}`);
     }
-    if (!mbBusy) searchLog.push(`MusicBrainz: ${strict.length + loose.length}`);
-    // 3) Discogs: fysiske utgaver
-    if (strict.length < 3) {
-      try { dg = await discogsSearch(artist, album); searchLog.push(`Discogs: ${dg.length}`); }
-      catch (e) { searchLog.push(`Discogs: ${e.message}`); }
-    }
-    // 4) Reserve: iTunes og Deezer
+    // 3) Reserve: iTunes og Deezer
     if (strict.length + loose.length + dg.length < 3) {
       try {
         const d = await itunes(`search?term=${encodeURIComponent([artist, album].filter(Boolean).join(" "))}&entity=album&limit=10`);
@@ -386,7 +389,7 @@
         searchLog.push(`Deezer: ${dz.length}`);
       } catch (e) { searchLog.push(`Deezer: ${e.message}`); }
     }
-    const all = merge(strict, loose, dg, apple, dz).slice(0, 15);
+    const all = merge(dg, strict, loose, apple, dz).slice(0, 15);
     if (!all.length && mbBusy && !dg.length) throw new Error("busy");
     return all;
   }
@@ -827,20 +830,20 @@
     if (src.dzid) tries.push(() => tracksFromDeezer(src.dzid));
     if (src.itid) tries.push(() => tracksFromItunes(src.itid));
     if (src.dgid || src.dgm) tries.push(() => tracksFromDiscogs(src));
-    // Uten kjent kilde: søk på artist og album
-    tries.push(async () => {
-      const q = `release:"${luceneEsc(rec.album)}" AND artist:"${luceneEsc(rec.artist)}"`;
-      const d = await mb(`/release/?query=${encodeURIComponent(q)}&limit=10`);
-      const good = (d.releases || []).filter((r) => (r.score || 0) >= 80);
-      const rel = pickRelease(good, fmtsOf(rec)[0]);
-      return rel ? fromMbRelease(await mb(`/release/${rel.id}?inc=recordings`)) : [];
-    });
+    // Uten kjent kilde: søk på artist og album, Discogs først
     tries.push(async () => {
       const list = await discogsSearch(rec.artist, rec.album);
       const want = fmtsOf(rec)[0];
       const hits = list.filter((o) => norm(o.album).startsWith(norm(rec.album)) && norm(o.artist) === norm(rec.artist));
       const hit = hits.find((o) => o.format === want) || hits[0];
       return hit ? tracksFromDiscogs(hit) : [];
+    });
+    tries.push(async () => {
+      const q = `release:"${luceneEsc(rec.album)}" AND artist:"${luceneEsc(rec.artist)}"`;
+      const d = await mb(`/release/?query=${encodeURIComponent(q)}&limit=10`);
+      const good = (d.releases || []).filter((r) => (r.score || 0) >= 80);
+      const rel = pickRelease(good, fmtsOf(rec)[0]);
+      return rel ? fromMbRelease(await mb(`/release/${rel.id}?inc=recordings`)) : [];
     });
     tries.push(async () => {
       const d = await deezer(`search/album?q=${encodeURIComponent(`artist:"${rec.artist}" album:"${rec.album}"`)}&limit=5`);
