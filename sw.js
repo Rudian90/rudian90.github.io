@@ -1,5 +1,5 @@
 /* Platehylla service worker: appen virker uten nett. Albuminfo hentes alltid fra nettet. */
-const VERSION = "platehylla-v11";
+const VERSION = "platehylla-v12";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "cloud.js", "manifest.webmanifest", "privacy.html",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png"];
 
@@ -13,7 +13,7 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET") return;
-  if (url.hostname.endsWith("musicbrainz.org") || url.hostname.endsWith("coverartarchive.org") || url.hostname.endsWith("archive.org")) return;
+  if (url.hostname.endsWith("musicbrainz.org") || url.hostname.endsWith("coverartarchive.org") || url.hostname.endsWith("archive.org") || url.hostname.endsWith("discogs.com")) return;
   const isSdk = url.hostname === "www.gstatic.com" && url.pathname.startsWith("/firebasejs/");
   if (isSdk || url.hostname === "fonts.googleapis.com" || url.hostname === "fonts.gstatic.com") {
     e.respondWith(caches.open(VERSION).then(async (c) => {

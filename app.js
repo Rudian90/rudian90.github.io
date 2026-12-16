@@ -207,6 +207,74 @@
       thumb: a.cover_medium || null, art: a.cover_xl || a.cover_big || null,
     };
   }
+  /* Discogs: best for fysiske utgaver (strekkode per pressing). Krever app-nøkkel. */
+  const DISCOGS_KEY = "vIuBcEBSftOeCCEBTFgU";
+  const DISCOGS_SECRET = "pSVBLaQWpnFebxfkCyOjUqMphybFWNfx";
+  async function discogs(path) {
+    const url = "https://api.discogs.com/" + path + (path.includes("?") ? "&" : "?") + `key=${DISCOGS_KEY}&secret=${DISCOGS_SECRET}`;
+    const res = await fetch(url, { headers: { Accept: "application/vnd.discogs.v2.discogs+json" } });
+    if (res.status === 401) throw new Error("feil nøkkel");
+    if (res.status === 429) throw new Error("for mange oppslag");
+    if (!res.ok) throw new Error("http " + res.status);
+    return res.json();
+  }
+  const dgName = (n) => String(n || "").replace(/\s*\(\d+\)$/, "").replace(/\*$/, "").trim();
+  function dgFmt(list) {
+    const f = (list || []).join(" ");
+    if (/vinyl|\bLP\b/i.test(f)) return "LP";
+    if (/\bCD\b/i.test(f)) return "CD";
+    return null;
+  }
+  function fromDiscogs(r, isMaster) {
+    const t = String(r.title || "");
+    const i = t.indexOf(" - ");
+    return {
+      artist: dgName(i > 0 ? t.slice(0, i) : ""), album: i > 0 ? t.slice(i + 3) : t,
+      year: Number(r.year) || null, format: isMaster ? null : dgFmt(r.format),
+      rgid: null, relid: null, dgid: isMaster ? (r.main_release || null) : r.id, dgm: isMaster ? r.id : (r.master_id || null),
+      type: "", thumb: r.thumb || null, art: r.cover_image || null, via: "Discogs",
+    };
+  }
+  async function discogsBarcode(code) {
+    const d = await discogs(`database/search?barcode=${encodeURIComponent(code)}&type=release&per_page=10`);
+    const seen = new Set(), out = [];
+    for (const r of d.results || []) { const k = r.master_id || "r" + r.id; if (!seen.has(k)) { seen.add(k); out.push(fromDiscogs(r, false)); } }
+    return out;
+  }
+  async function discogsSearch(artist, album) {
+    const q = [artist ? `artist=${encodeURIComponent(artist)}` : "", album ? `release_title=${encodeURIComponent(album)}` : ""].filter(Boolean).join("&");
+    let d = await discogs(`database/search?${q}&type=master&per_page=10`);
+    let out = (d.results || []).map((r) => fromDiscogs(r, true));
+    if (out.length < 3) {
+      d = await discogs(`database/search?${q}&type=release&per_page=15`);
+      const seen = new Set(out.map((o) => o.dgm));
+      for (const r of d.results || []) { const k = r.master_id || "r" + r.id; if (!seen.has(k)) { seen.add(k); out.push(fromDiscogs(r, false)); } }
+    }
+    return out;
+  }
+  async function discogsOrigYear(o) {
+    if (!o.dgm) return null;
+    try { const m = await discogs(`masters/${o.dgm}`); return Number(m.year) || null; } catch (e) { return null; }
+  }
+  function tracksFromDiscogsList(list) {
+    const out = [];
+    for (const t of list || []) {
+      if (t.type_ && t.type_ !== "track") continue;
+      const pos = String(t.position || "");
+      let d = 1;
+      const m = pos.match(/^(?:CD|Disc\s*)?(\d+)[-.]/i);
+      if (m) d = Number(m[1]);
+      else if (/^[A-Z]/i.test(pos)) d = Math.floor((pos.toUpperCase().charCodeAt(0) - 65) / 2) + 1;
+      const dm = String(t.duration || "").match(/^(\d+):(\d{2})$/);
+      out.push({ d, p: pos, t: t.title || "", s: dm ? Number(dm[1]) * 60 + Number(dm[2]) : null });
+    }
+    return out;
+  }
+  async function tracksFromDiscogs(src) {
+    if (src.dgid) { const r = await discogs(`releases/${src.dgid}`); const l = tracksFromDiscogsList(r.tracklist); if (l.length) return l; }
+    if (src.dgm) { const r = await discogs(`masters/${src.dgm}`); return tracksFromDiscogsList(r.tracklist); }
+    return [];
+  }
   let searchLog = [];
   function fromItunes(r) {
     const art = r.artworkUrl100 || "";
@@ -250,6 +318,12 @@
     } catch (e) { if (e.message === "busy") throw e; }
     if (!out.length) {
       try {
+        out = await discogsBarcode(code);
+        for (const o of out.slice(0, 3)) { const y = await discogsOrigYear(o); if (y) o.year = y; }
+      } catch (e) {}
+    }
+    if (!out.length) {
+      try {
         const d = await itunes(`lookup?upc=${encodeURIComponent(code)}&entity=album`);
         out = (d.results || []).filter((r) => r.wrapperType === "collection").map(fromItunes);
       } catch (e) {}
@@ -270,7 +344,7 @@
         format: null, rgid: g.id, relid: null,
         type: ((g["secondary-types"] || []).includes("Compilation") ? "Samling" : g["primary-type"] || ""),
       }));
-    let strict = [], loose = [], apple = [], dz = [];
+    let strict = [], loose = [], apple = [], dz = [], dg = [];
     searchLog = [];
     // 1) Nøyaktig søk
     const parts = [];
@@ -287,8 +361,13 @@
       try { loose = mapRg(50)(await mb(`/release-group/?query=${encodeURIComponent(lp.join(" AND "))}&limit=12`)); } catch (e) {}
     }
     searchLog.push(`MusicBrainz: ${strict.length + loose.length}`);
-    // 3) Reserve: iTunes
-    if (strict.length + loose.length < 3) {
+    // 3) Discogs: fysiske utgaver
+    if (strict.length < 3) {
+      try { dg = await discogsSearch(artist, album); searchLog.push(`Discogs: ${dg.length}`); }
+      catch (e) { searchLog.push(`Discogs: ${e.message}`); }
+    }
+    // 4) Reserve: iTunes og Deezer
+    if (strict.length + loose.length + dg.length < 3) {
       try {
         const d = await itunes(`search?term=${encodeURIComponent([artist, album].filter(Boolean).join(" "))}&entity=album&limit=10`);
         apple = (d.results || []).map(fromItunes);
@@ -302,7 +381,7 @@
         searchLog.push(`Deezer: ${dz.length}`);
       } catch (e) { searchLog.push(`Deezer: ${e.message}`); }
     }
-    return merge(strict, loose, apple, dz).slice(0, 15);
+    return merge(strict, loose, dg, apple, dz).slice(0, 15);
   }
   function caaThumb(o) {
     if (o.thumb) return o.thumb;
@@ -339,18 +418,21 @@
       const th = el("div", "th"); const src = caaThumb(o);
       if (src) { const i = el("img"); i.alt = ""; i.loading = "lazy"; i.src = src; i.onerror = () => i.remove(); th.append(i); }
       const txt = el("div");
-      txt.append(el("div", "t", o.album), el("div", "s", [o.artist, o.year, o.type && o.type !== "Album" ? o.type : "", o.format].filter(Boolean).join(" · ")));
+      txt.append(el("div", "t", o.album), el("div", "s", [o.artist, o.year, o.type && o.type !== "Album" ? o.type : "", o.format, o.via].filter(Boolean).join(" · ")));
       b.append(th, txt); b.onclick = () => choose(o);
       li.append(b); ul.append(li);
     }
   }
   async function choose(o) {
-    state.source = { rgid: o.rgid || null, relid: o.relid || null, dzid: o.dzid || null, itid: o.itid || null };
+    state.source = { rgid: o.rgid || null, relid: o.relid || null, dzid: o.dzid || null, itid: o.itid || null, dgid: o.dgid || null, dgm: o.dgm || null };
     $("fArtist").value = o.artist || "";
     $("fAlbum").value = o.album || "";
     if (o.year) $("fYear").value = o.year;
     if (o.format && !state.editing) setFormFmts([o.format]);
     $("results").textContent = "";
+    if (o.via === "Discogs" && o.dgm && !o.origChecked) {
+      o.origChecked = true; const y = await discogsOrigYear(o); if (y) $("fYear").value = y;
+    }
     if (!o.year && o.dzid) {
       try { const d = await deezer(`album/${o.dzid}`); const y = yearOf(d.release_date); if (y) $("fYear").value = y; } catch (e) {}
     }
@@ -736,6 +818,7 @@
     if (src.rgid) tries.push(() => tracksFromMbRg(src.rgid, fmtsOf(rec)[0]));
     if (src.dzid) tries.push(() => tracksFromDeezer(src.dzid));
     if (src.itid) tries.push(() => tracksFromItunes(src.itid));
+    if (src.dgid || src.dgm) tries.push(() => tracksFromDiscogs(src));
     // Uten kjent kilde: søk på artist og album
     tries.push(async () => {
       const q = `release:"${luceneEsc(rec.album)}" AND artist:"${luceneEsc(rec.artist)}"`;
@@ -743,6 +826,13 @@
       const good = (d.releases || []).filter((r) => (r.score || 0) >= 80);
       const rel = pickRelease(good, fmtsOf(rec)[0]);
       return rel ? fromMbRelease(await mb(`/release/${rel.id}?inc=recordings`)) : [];
+    });
+    tries.push(async () => {
+      const list = await discogsSearch(rec.artist, rec.album);
+      const want = fmtsOf(rec)[0];
+      const hits = list.filter((o) => norm(o.album).startsWith(norm(rec.album)) && norm(o.artist) === norm(rec.artist));
+      const hit = hits.find((o) => o.format === want) || hits[0];
+      return hit ? tracksFromDiscogs(hit) : [];
     });
     tries.push(async () => {
       const d = await deezer(`search/album?q=${encodeURIComponent(`artist:"${rec.artist}" album:"${rec.album}"`)}&limit=5`);
