@@ -165,13 +165,17 @@
   /* ---------------- MusicBrainz ---------------- */
   let lastCall = 0;
   async function mb(path) {
-    const wait = lastCall + 1100 - Date.now(); // MusicBrainz tillater ca. 1 forespørsel i sekundet
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    lastCall = Date.now();
-    const res = await fetch(MB + path + (path.includes("?") ? "&" : "?") + "fmt=json", { headers: { Accept: "application/json" } });
-    if (res.status === 503) throw new Error("busy");
-    if (!res.ok) throw new Error("http " + res.status);
-    return res.json();
+    // MusicBrainz tillater ca. 1 forespørsel i sekundet. Ved «travelt» (503) venter vi og prøver igjen.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const wait = lastCall + 1100 - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      lastCall = Date.now();
+      const res = await fetch(MB + path + (path.includes("?") ? "&" : "?") + "fmt=json", { headers: { Accept: "application/json" } });
+      if (res.status === 503) { lastCall = Date.now() + 1500 * (attempt + 1); continue; }
+      if (!res.ok) throw new Error("http " + res.status);
+      return res.json();
+    }
+    throw new Error("busy");
   }
   const credit = (ac) => (ac || []).map((a) => (a.name || (a.artist && a.artist.name) || "") + (a.joinphrase || "")).join("").trim();
   const yearOf = (d) => { const y = parseInt(String(d || "").slice(0, 4), 10); return y > 1800 ? y : null; };
@@ -293,7 +297,7 @@
   }
 
   async function lookupBarcode(code) {
-    let out = [];
+    let out = [], mbBusy = false;
     try {
       const data = await mb(`/release/?query=barcode:${encodeURIComponent(code)}&limit=10`);
       const rels = (data.releases || []).filter((r) => r.barcode === code);
@@ -315,7 +319,7 @@
         try { const rg = await mb(`/release-group/${o.rgid}`); o.year = yearOf(rg["first-release-date"]) || o.releaseYear; }
         catch (e) { o.year = o.releaseYear; }
       }
-    } catch (e) { if (e.message === "busy") throw e; }
+    } catch (e) { if (e.message === "busy") mbBusy = true; }
     if (!out.length) {
       try {
         out = await discogsBarcode(code);
@@ -334,6 +338,7 @@
         if (d && d.id && !d.error) { const o = fromDeezer(d); o.year = yearOf(d.release_date); out = [o]; }
       } catch (e) {}
     }
+    if (!out.length && mbBusy) throw new Error("busy");
     return out;
   }
   async function searchAlbum(artist, album) {
@@ -344,23 +349,23 @@
         format: null, rgid: g.id, relid: null,
         type: ((g["secondary-types"] || []).includes("Compilation") ? "Samling" : g["primary-type"] || ""),
       }));
-    let strict = [], loose = [], apple = [], dz = [], dg = [];
+    let strict = [], loose = [], apple = [], dz = [], dg = [], mbBusy = false;
     searchLog = [];
     // 1) Nøyaktig søk
     const parts = [];
     if (album) parts.push(`releasegroup:"${luceneEsc(album)}"`);
     if (artist) parts.push(`artist:"${luceneEsc(artist)}"`);
     try { strict = mapRg(60)(await mb(`/release-group/?query=${encodeURIComponent(parts.join(" AND "))}&limit=12`)); }
-    catch (e) { if (e.message === "busy") throw e; searchLog.push("MusicBrainz: feil"); }
+    catch (e) { mbBusy = e.message === "busy"; searchLog.push(mbBusy ? "MusicBrainz: travel" : "MusicBrainz: feil"); }
     // 2) Løsere søk: ordene hver for seg, tåler skrivefeil
-    if (strict.length < 3) {
+    if (strict.length < 3 && !mbBusy) {
       const words = (s) => s.split(/\s+/).filter(Boolean).map((w) => luceneEsc(w) + (w.length > 4 ? "~" : "")).join(" ");
       const lp = [];
       if (album) lp.push(`releasegroup:(${words(album)})`);
       if (artist) lp.push(`artist:(${words(artist)})`);
       try { loose = mapRg(50)(await mb(`/release-group/?query=${encodeURIComponent(lp.join(" AND "))}&limit=12`)); } catch (e) {}
     }
-    searchLog.push(`MusicBrainz: ${strict.length + loose.length}`);
+    if (!mbBusy) searchLog.push(`MusicBrainz: ${strict.length + loose.length}`);
     // 3) Discogs: fysiske utgaver
     if (strict.length < 3) {
       try { dg = await discogsSearch(artist, album); searchLog.push(`Discogs: ${dg.length}`); }
@@ -381,7 +386,9 @@
         searchLog.push(`Deezer: ${dz.length}`);
       } catch (e) { searchLog.push(`Deezer: ${e.message}`); }
     }
-    return merge(strict, loose, dg, apple, dz).slice(0, 15);
+    const all = merge(strict, loose, dg, apple, dz).slice(0, 15);
+    if (!all.length && mbBusy && !dg.length) throw new Error("busy");
+    return all;
   }
   function caaThumb(o) {
     if (o.thumb) return o.thumb;
@@ -812,6 +819,7 @@
       .map((t) => ({ d: t.discNumber || 1, p: String(t.trackNumber || ""), t: t.trackName || "", s: secs(t.trackTimeMillis) }));
   }
   async function fetchTracks(rec) {
+    let tracksBusy = false;
     const src = rec.src || {};
     const tries = [];
     if (src.relid) tries.push(async () => fromMbRelease(await mb(`/release/${src.relid}?inc=recordings`)));
@@ -845,8 +853,9 @@
       return hit ? tracksFromItunes(hit.collectionId) : [];
     });
     for (const t of tries) {
-      try { const list = await t(); if (list && list.length) return list.filter((x) => x.t); } catch (e) { if (e && e.message === "busy") throw e; }
+      try { const list = await t(); if (list && list.length) return list.filter((x) => x.t); } catch (e) { if (e && e.message === "busy") tracksBusy = true; }
     }
+    if (tracksBusy) throw new Error("busy");
     return [];
   }
   const mmss = (s) => (s == null ? "" : Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"));
