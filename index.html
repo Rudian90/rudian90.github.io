@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="styles.css?v=2.7">
+<link rel="stylesheet" href="styles.css?v=2.8">
 </head>
 <body>
 <div class="wrap">
@@ -33,7 +33,7 @@
     <a href="privacy.html">Personvern</a>
     <p class="menu-note">Samlingen lagres bare på denne enheten. Albuminfo og cover hentes fra <a href="https://musicbrainz.org" target="_blank" rel="noopener">MusicBrainz</a>, Cover Art Archive og <a href="https://www.discogs.com" target="_blank" rel="noopener">Discogs</a>.</p>
     <p class="menu-note">Data levert av <a href="https://www.discogs.com" target="_blank" rel="noopener">Discogs</a>. Denne appen bruker Discogs' API, men er ikke tilknyttet, sponset eller godkjent av Discogs. «Discogs» er et varemerke for Zink Media, LLC.</p>
-    <p class="menu-note">Versjon 2.7</p>
+    <p class="menu-note">Versjon 2.8</p>
   </div>
 
   <div class="cloud-banner" id="cloudBanner" hidden>
@@ -110,6 +110,15 @@
         </div>
       </fieldset>
     </div>
+    <details class="edition" id="edition">
+      <summary>Om utgaven din <span class="opt">valgfritt</span></summary>
+      <div class="fields">
+        <label class="f full" id="colorWrap">Vinylfarge<input id="fColor" autocomplete="off" maxlength="80" placeholder="f.eks. rød, marmorert, klar"></label>
+        <label class="chk chk-wide full"><input type="checkbox" id="fLimited"><span>Begrenset opplag</span></label>
+        <label class="f full" id="numberWrap">Nummer<input id="fNumber" autocomplete="off" maxlength="40" placeholder="f.eks. 123 av 500"></label>
+        <label class="f full">Notater<textarea id="fNotes" rows="3" maxlength="2000" placeholder="Signert, kjøpt på konsert, tilstand, innstikk …"></textarea></label>
+      </div>
+    </details>
     <div class="status" id="saveStatus" role="status"></div>
     <div class="sheet-foot">
       <button class="btn danger" type="button" id="delBtn" hidden>Slett</button>
@@ -135,6 +144,10 @@
         <button class="btn ghost small" type="button" id="dMerge" hidden>Slå sammen</button>
       </div>
     </div>
+    <section class="d-edition" id="dEdition" hidden>
+      <div class="d-chips" id="dChips"></div>
+      <p class="d-notes" id="dNotes"></p>
+    </section>
     <div class="d-tracks-head"><h3>Spor</h3><span id="dTotal"></span></div>
     <div class="status" id="dStatus" role="status"></div>
     <button class="btn ghost small" type="button" id="dRetry" hidden>Prøv igjen</button>
@@ -164,7 +177,7 @@
   </section>
 </div>
 <div class="toast" id="toast" hidden></div>
-<script src="app.js?v=2.7"></script>
-<script type="module" src="cloud.js?v=2.7"></script>
+<script src="app.js?v=2.8"></script>
+<script type="module" src="cloud.js?v=2.8"></script>
 </body>
 </html>

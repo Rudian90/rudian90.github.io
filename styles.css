@@ -172,3 +172,17 @@ fieldset.f legend{padding:0;margin-bottom:5px}
 .d-info .btn + .btn{margin-top:4px}
 fieldset.f legend{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 #saveBtn.secondary{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+
+/* Om utgaven */
+.edition{border:1.5px solid var(--line);border-radius:12px;padding:0 14px;background:var(--bg)}
+.edition[open]{padding-bottom:14px}
+.edition summary{cursor:pointer;padding:12px 0;font-weight:700;list-style-position:inside}
+.edition summary .opt{font-weight:400;color:var(--muted);font-size:13px;margin-left:6px}
+label.f textarea{text-transform:none;letter-spacing:0;font:inherit;font-size:16px;font-weight:400;color:var(--ink);border:1.5px solid var(--line);background:var(--surface);border-radius:8px;padding:9px 11px;width:100%;resize:vertical;min-height:80px}
+.chk-wide span{width:100%}
+.d-edition{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:12px;background:var(--bg);border:1.5px solid var(--line)}
+.d-chips{display:flex;flex-wrap:wrap;gap:6px}
+.d-chips span{font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px;background:var(--surface);border:1.5px solid var(--line)}
+.d-chips span.ltd{background:var(--sticker);color:var(--sticker-ink);border-color:var(--sticker)}
+.d-notes{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.d-notes:empty{display:none}

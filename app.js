@@ -242,7 +242,7 @@
   async function discogsBarcode(code) {
     const d = await discogs(`database/search?barcode=${encodeURIComponent(code)}&type=release&per_page=10`);
     const seen = new Set(), out = [];
-    for (const r of d.results || []) { const k = r.master_id || "r" + r.id; if (!seen.has(k)) { seen.add(k); out.push(fromDiscogs(r, false)); } }
+    for (const r of d.results || []) { const k = r.master_id || "r" + r.id; if (!seen.has(k)) { seen.add(k); const o = fromDiscogs(r, false); o.exact = true; out.push(o); } }
     return out;
   }
   async function discogsSearch(artist, album) {
@@ -440,6 +440,18 @@
     if (o.year) $("fYear").value = o.year;
     if (o.format && !state.editing) setFormFmts([o.format]);
     $("results").textContent = "";
+    let edNote = "";
+    if (o.exact && o.dgid && !state.editing) {
+      try {
+        const ed = await editionFromDiscogs(o.dgid);
+        const got = [];
+        if (ed.color && !$("fColor").value) { $("fColor").value = ed.color; got.push("vinylfarge"); }
+        if (ed.limited && !$("fLimited").checked) { $("fLimited").checked = true; got.push("begrenset opplag"); }
+        if (ed.numbered && !$("fNumber").value) { $("fNumber").placeholder = "Nummerert utgave: skriv nummeret ditt"; }
+        if (got.length || ed.numbered) { $("edition").open = true; syncEditionUi(); }
+        if (got.length) edNote = ` Hentet ${got.join(" og ")} fra Discogs.`;
+      } catch (e) {}
+    }
     if (o.via === "Discogs" && o.dgm && !o.origChecked) {
       o.origChecked = true; const y = await discogsOrigYear(o); if (y) $("fYear").value = y;
     }
@@ -453,8 +465,8 @@
     const c = await fetchCover(o).catch(() => null);
     const dupes = findDupes($("fArtist").value, $("fAlbum").value, state.editing && state.editing.id);
     const dupNote = dupes.length ? " Obs: " + dupText(dupes) : "";
-    if (c) { state.coverBlob = c.blob; state.coverUrl = c.url; state.coverChanged = true; showPhoto(c.blob ? URL.createObjectURL(c.blob) : c.url); updateAdjust(); setFind("Fylt ut. Sjekk og trykk Lagre." + dupNote, !!dupes.length); }
-    else setFind("Fylt ut. Fant ikke cover, så ta gjerne et eget bilde." + dupNote, !!dupes.length);
+    if (c) { state.coverBlob = c.blob; state.coverUrl = c.url; state.coverChanged = true; showPhoto(c.blob ? URL.createObjectURL(c.blob) : c.url); updateAdjust(); setFind("Fylt ut. Sjekk og trykk Lagre." + edNote + dupNote, !!dupes.length); }
+    else setFind("Fylt ut. Fant ikke cover, så ta gjerne et eget bilde." + edNote + dupNote, !!dupes.length);
   }
   async function doBarcode(code) {
     code = String(code || "").replace(/\D/g, "");
@@ -697,6 +709,8 @@
       const withCover = (extra && (extra.cover || extra.coverUrl)) ? extra : others.find((r) => r.cover || r.coverUrl);
       if (withCover) { rec.cover = withCover.cover || null; rec.coverUrl = withCover.coverUrl || null; }
     }
+    for (const k of ["color", "number", "notes"]) if (!rec[k]) { const o = others.find((x) => x[k]); if (o) rec[k] = o[k]; }
+    if (!rec.limited && others.some((x) => x.limited)) rec.limited = true;
     if (!rec.year) rec.year = (extra && extra.year) || (others.find((r) => r.year) || {}).year || null;
     if (!(rec.tracks && rec.tracks.length)) { const t = others.find((r) => r.tracks && r.tracks.length); if (t) { rec.tracks = t.tracks; rec.src = t.src || rec.src || null; } }
     if (!rec.addedAt || others.some((r) => r.addedAt && r.addedAt < rec.addedAt)) rec.addedAt = Math.min(...all.map((r) => r.addedAt || Date.now()));
@@ -705,12 +719,48 @@
     return rec;
   }
   ["fArtist", "fAlbum"].forEach((id) => $(id).addEventListener("input", resetDup));
+  /* ---------------- Om utgaven: farge, opplag, notater ---------------- */
+  function setEdition(r) {
+    $("fColor").value = r.color || ""; $("fLimited").checked = !!r.limited;
+    $("fNumber").value = r.number || ""; $("fNotes").value = r.notes || "";
+    $("edition").open = !!(r.color || r.limited || r.number || r.notes);
+    syncEditionUi();
+  }
+  function getEdition() {
+    return {
+      color: $("fColor").value.trim() || null, limited: $("fLimited").checked,
+      number: $("fNumber").value.trim() || null, notes: $("fNotes").value.trim() || null,
+    };
+  }
+  function syncEditionUi() {
+    $("colorWrap").hidden = !$("fLP").checked && !$("fColor").value;
+  }
+  FMTS.forEach((f) => $("f" + f).addEventListener("change", syncEditionUi));
+  function editionChips(r) {
+    const out = [];
+    if (r.color) out.push({ t: r.color.charAt(0).toUpperCase() + r.color.slice(1) + " vinyl" });
+    if (r.limited) out.push({ t: "Begrenset opplag", cls: "ltd" });
+    if (r.number) out.push({ t: "Nr. " + r.number });
+    return out;
+  }
+  // Fra Discogs-utgaven (bare når strekkoden traff akkurat denne pressingen)
+  async function editionFromDiscogs(id) {
+    const r = await discogs(`releases/${id}`);
+    const fm = r.formats || [];
+    const vinyl = fm.find((f) => /vinyl/i.test(f.name || ""));
+    const desc = fm.flatMap((f) => f.descriptions || []);
+    let color = vinyl && vinyl.text ? vinyl.text.replace(/\s*vinyl\s*$/i, "").trim() : "";
+    if (color && /^(black|svart)$/i.test(color)) color = "";
+    return { color: color || null, limited: desc.some((d) => /limited/i.test(d)), numbered: desc.some((d) => /numbered/i.test(d)) };
+  }
+
   function openForm(r) {
     state.editing = r; state.coverBlob = null; state.coverUrl = null; state.coverChanged = false; state.source = null; state.origBlob = null;
     $("formTitle").textContent = r ? "Rediger plate" : "Ny plate";
     $("finder").hidden = !!r;
     $("fArtist").value = (r && r.artist) || ""; $("fAlbum").value = (r && r.album) || "";
     $("fYear").value = (r && r.year) || ""; setFormFmts(r ? fmtsOf(r) : ["LP"]);
+    setEdition(r || {});
     $("sArtist").value = ""; $("sAlbum").value = ""; $("codeInput").value = "";
     $("searchBox").hidden = true; $("manualCode").hidden = true; $("results").textContent = "";
     $("delBtn").hidden = !r; delArmed = false; $("delBtn").textContent = "Slett";
@@ -749,7 +799,7 @@
       return;
     }
     const base = state.editing || { id: "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), addedAt: Date.now(), cover: null, coverUrl: null };
-    const rec = Object.assign({}, base, { artist, album, year, formats, format: formats[0], updatedAt: Date.now() });
+    const rec = Object.assign({}, base, { artist, album, year, formats, format: formats[0], updatedAt: Date.now() }, getEdition());
     // Ny kilde valgt, eller artist/album endret: sporlisten må hentes på nytt
     if (state.source) { rec.src = state.source; rec.tracks = null; }
     else if (base.artist !== artist || base.album !== album || fmtsOf(base)[0] !== formats[0]) { rec.src = null; rec.tracks = null; }
@@ -873,6 +923,10 @@
     $("dAlbum").textContent = r.album || "Uten tittel";
     $("dArtist").textContent = r.artist || "";
     $("dMeta").textContent = [r.year || "Ukjent år", fmtLabel(r)].filter(Boolean).join(" · ");
+    const chips = editionChips(r), dc = $("dChips"); dc.textContent = "";
+    chips.forEach((c) => dc.append(el("span", c.cls || null, c.t)));
+    $("dNotes").textContent = r.notes || "";
+    $("dEdition").hidden = !chips.length && !r.notes;
     updateDetailMerge(r);
     $("dov").hidden = false;
     showTracks(r);
@@ -967,7 +1021,8 @@
         if (!o || !o.id || !o.artist) continue;
         const rec = { id: String(o.id), artist: String(o.artist), album: String(o.album || ""), year: Number(o.year) || null,
           format: o.format === "CD" ? "CD" : "LP", formats: Array.isArray(o.formats) ? o.formats : null, addedAt: Number(o.addedAt) || Date.now(), coverUrl: o.coverUrl || null, cover: null,
-          src: o.src || null, tracks: Array.isArray(o.tracks) ? o.tracks : null };
+          src: o.src || null, tracks: Array.isArray(o.tracks) ? o.tracks : null,
+          color: o.color || null, limited: !!o.limited, number: o.number || null, notes: o.notes || null };
         if (o.coverData) rec.cover = await dataToBlob(o.coverData);
         rec.updatedAt = Date.now();
         await putRec(rec); cloudSave(rec); n++;

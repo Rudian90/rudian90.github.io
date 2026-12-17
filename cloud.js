@@ -79,6 +79,8 @@ async function save(rec) {
     addedAt: Number(rec.addedAt) || Date.now(), updatedAt: Number(rec.updatedAt) || Date.now(),
     coverUrl: rec.coverUrl || null, coverData: null,
     src: rec.src || null, tracks: Array.isArray(rec.tracks) ? rec.tracks.slice(0, 200) : null,
+    color: rec.color ? String(rec.color).slice(0, 80) : null, limited: !!rec.limited,
+    number: rec.number ? String(rec.number).slice(0, 40) : null, notes: rec.notes ? String(rec.notes).slice(0, 2000) : null,
   };
   if (rec.cover instanceof Blob) data.coverData = await thumbData(rec.cover);
   pending.add(rec.id);
@@ -97,6 +99,7 @@ async function toLocal(d) {
     format: x.format === "CD" ? "CD" : "LP", formats: Array.isArray(x.formats) ? x.formats : null, addedAt: x.addedAt || Date.now(), updatedAt: x.updatedAt || 0,
     coverUrl: x.coverUrl || null, cover: x.coverData ? await dataToBlob(x.coverData) : null,
     src: x.src || null, tracks: Array.isArray(x.tracks) ? x.tracks : null,
+    color: x.color || null, limited: !!x.limited, number: x.number || null, notes: x.notes || null,
   };
 }
 
