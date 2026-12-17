@@ -1007,10 +1007,10 @@
       out.push(o);
     }
     const blob = new Blob([JSON.stringify({ app: "platehylla", version: 1, exported: new Date().toISOString(), records: out })], { type: "application/json" });
-    const name = `platehylla-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const name = `minplatehylle-backup-${new Date().toISOString().slice(0, 10)}.json`;
     const file = new File([blob], name, { type: "application/json" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: "Platehylla backup" }); return; } catch (e) { if (e && e.name === "AbortError") return; }
+      try { await navigator.share({ files: [file], title: "Min platehylle backup" }); return; } catch (e) { if (e && e.name === "AbortError") return; }
     }
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -1034,7 +1034,7 @@
         await putRec(rec); cloudSave(rec); n++;
       }
       await load(); toast(`${n} plater hentet inn`);
-    } catch (err) { toast("Filen er ikke en Platehylla-backup."); }
+    } catch (err) { toast("Filen er ikke en backup fra Min platehylle."); }
   });
 
   /* ---------------- Controls ---------------- */

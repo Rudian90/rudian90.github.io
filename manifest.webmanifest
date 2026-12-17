@@ -1,6 +1,6 @@
 {
-  "name": "Platehylla",
-  "short_name": "Platehylla",
+  "name": "Min platehylle",
+  "short_name": "Min platehylle",
   "description": "Hold oversikt over CD- og LP-samlingen din. Skann strekkoden, hent albuminfo og cover, og se platene sortert etter artist og år.",
   "lang": "nb",
   "id": "./",
