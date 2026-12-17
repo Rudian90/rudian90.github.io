@@ -297,6 +297,11 @@
   }
 
   async function lookupBarcode(code) {
+    const res = await lookupBarcodeRaw(code);
+    res.forEach((o) => { o.barcode = code; });
+    return res;
+  }
+  async function lookupBarcodeRaw(code) {
     let out = [], mbBusy = false;
     // 1) Discogs først: har strekkoden for hver enkelt utgave
     try {
@@ -434,7 +439,8 @@
     }
   }
   async function choose(o) {
-    state.source = { rgid: o.rgid || null, relid: o.relid || null, dzid: o.dzid || null, itid: o.itid || null, dgid: o.dgid || null, dgm: o.dgm || null };
+    state.source = { rgid: o.rgid || null, relid: o.relid || null, dzid: o.dzid || null, itid: o.itid || null, dgid: o.dgid || null, dgm: o.dgm || null,
+      exact: !!o.exact, barcode: o.barcode || null };
     $("fArtist").value = o.artist || "";
     $("fAlbum").value = o.album || "";
     if (o.year) $("fYear").value = o.year;
@@ -1040,6 +1046,42 @@
   $("addBtn").onclick = () => openForm(null);
   $("menuBtn").onclick = () => toggleMenu();
   $("exportBtn").onclick = exportAll;
+
+  /* ---------------- Hent utgaveinfo for hele samlingen ---------------- */
+  let bulkRunning = false;
+  async function bulkEdition() {
+    if (bulkRunning) return;
+    const st = $("bulkStatus");
+    const todo = state.records.filter((r) => r.src && r.src.dgid && !r.color && !r.limited && !r.edChecked);
+    if (!todo.length) { st.textContent = "Ingen plater å sjekke. Platene uten Discogs-kobling kan du skanne på nytt."; return; }
+    bulkRunning = true; $("bulkEdBtn").disabled = true;
+    let done = 0, changed = 0, unsure = 0, failed = 0;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (const r of todo) {
+      st.textContent = `Sjekker ${done + 1} av ${todo.length}: ${r.album} …`;
+      try {
+        const ed = await editionFromDiscogs(r.src.dgid);
+        const cur = state.records.find((x) => x.id === r.id); if (!cur) { done++; continue; }
+        const upd = Object.assign({}, cur, { edChecked: true, updatedAt: Date.now() });
+        let hit = false;
+        if (ed.color && !upd.color) { upd.color = ed.color; hit = true; }
+        if (ed.limited && !upd.limited) { upd.limited = true; hit = true; }
+        await storeRec(upd);
+        if (hit) { changed++; if (!(cur.src && cur.src.exact)) unsure++; }
+      } catch (e) {
+        failed++;
+        if (e && /for mange/.test(e.message)) await sleep(20000);
+      }
+      done++;
+      await sleep(1200); // Discogs tillater rundt 60 oppslag i minuttet
+    }
+    bulkRunning = false; $("bulkEdBtn").disabled = false; render();
+    let msg = `Ferdig. ${changed} av ${todo.length} plater fikk vinylfarge eller begrenset opplag.`;
+    if (unsure) msg += ` ${unsure} av dem ble lagt inn før appen husket om det var skannet, så sjekk at fargen stemmer med din utgave.`;
+    if (failed) msg += ` ${failed} kunne ikke sjekkes nå. Trykk igjen senere.`;
+    st.textContent = msg;
+  }
+  $("bulkEdBtn").onclick = bulkEdition;
   $("closeBtn").onclick = closeForm; $("cancelBtn").onclick = closeForm;
   $("ov").addEventListener("click", (e) => { if (e.target === $("ov")) closeForm(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("ov").hidden) closeForm(); });

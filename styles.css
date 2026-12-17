@@ -186,3 +186,6 @@ label.f textarea{text-transform:none;letter-spacing:0;font:inherit;font-size:16p
 .d-chips span.ltd{background:var(--sticker);color:var(--sticker-ink);border-color:var(--sticker)}
 .d-notes{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .d-notes:empty{display:none}
+
+#bulkStatus:empty{display:none}
+.menu>button:disabled{opacity:.6;cursor:default}

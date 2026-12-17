@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="styles.css?v=2.8">
+<link rel="stylesheet" href="styles.css?v=2.9">
 </head>
 <body>
 <div class="wrap">
@@ -28,12 +28,14 @@
 
   <div class="menu" id="menu" hidden>
     <div class="cloud-box" id="cloudBox"></div>
+    <button type="button" id="bulkEdBtn">Hent vinylfarge og opplag fra Discogs</button>
+    <p class="menu-note" id="bulkStatus" role="status"></p>
     <button type="button" id="exportBtn">Ta backup (eksporter)</button>
     <label class="menu-file">Hent inn backup (importer)<input type="file" id="importFile" accept="application/json,.json"></label>
     <a href="privacy.html">Personvern</a>
     <p class="menu-note">Samlingen lagres bare på denne enheten. Albuminfo og cover hentes fra <a href="https://musicbrainz.org" target="_blank" rel="noopener">MusicBrainz</a>, Cover Art Archive og <a href="https://www.discogs.com" target="_blank" rel="noopener">Discogs</a>.</p>
     <p class="menu-note">Data levert av <a href="https://www.discogs.com" target="_blank" rel="noopener">Discogs</a>. Denne appen bruker Discogs' API, men er ikke tilknyttet, sponset eller godkjent av Discogs. «Discogs» er et varemerke for Zink Media, LLC.</p>
-    <p class="menu-note">Versjon 2.8</p>
+    <p class="menu-note">Versjon 2.9</p>
   </div>
 
   <div class="cloud-banner" id="cloudBanner" hidden>
@@ -177,7 +179,7 @@
   </section>
 </div>
 <div class="toast" id="toast" hidden></div>
-<script src="app.js?v=2.8"></script>
-<script type="module" src="cloud.js?v=2.8"></script>
+<script src="app.js?v=2.9"></script>
+<script type="module" src="cloud.js?v=2.9"></script>
 </body>
 </html>
