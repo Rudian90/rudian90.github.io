@@ -20,7 +20,6 @@ const ls = {
   del(k) { try { localStorage.removeItem(k); } catch (e) {} },
 };
 
-let fbApp = null;
 let A, F, auth, db, user = null, col = null, unsub = null, sdkState = "loading";
 const pending = new Set();
 let logoutArmed = false, deleteArmed = false, busy = false;
@@ -201,63 +200,6 @@ async function deleteAccount() {
   } finally { busy = false; renderCloud(); }
 }
 
-/* ---------------- Bildegjenkjenning (Firebase AI Logic + Gemini) ---------------- */
-// Sett nøkkelen fra reCAPTCHA v3 her hvis App Check håndheves for AI Logic i Firebase.
-const RECAPTCHA_SITE_KEY = "";
-const MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest"];
-let aiReady = null;
-function aiInit() {
-  if (aiReady) return aiReady;
-  aiReady = (async () => {
-    if (RECAPTCHA_SITE_KEY) {
-      const ac = await import(SDK + "firebase-app-check.js");
-      ac.initializeAppCheck(fbApp, { provider: new ac.ReCaptchaV3Provider(RECAPTCHA_SITE_KEY), isTokenAutoRefreshEnabled: true });
-    }
-    const m = await import(SDK + "firebase-ai.js");
-    const ai = m.getAI(fbApp, { backend: new m.GoogleAIBackend() });
-    return { m, ai };
-  })();
-  aiReady.catch(() => { aiReady = null; });
-  return aiReady;
-}
-const blobToB64 = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(b); });
-const PROMPT = `Dette er et bilde av en musikkplate (LP, CD eller kassett), som regel forsiden av coveret, men det kan også være baksiden eller selve plata.
-Finn artist og albumtittel. Les teksten på coveret, og bruk kunnskapen din om kjente albumcovere hvis teksten er vanskelig å lese.
-Hvis en strekkode (EAN/UPC) eller et katalognummer er lesbart, ta det med.
-Svar KUN med JSON på dette formatet, uten forklaring:
-{"artist": string|null, "album": string|null, "format": "LP"|"CD"|null, "barcode": string|null, "catno": string|null, "confidence": "high"|"medium"|"low"}`;
-function aiErr(e) {
-  const msg = String((e && (e.message || e.code)) || e || "");
-  if (/app.?check|appcheck|attestation/i.test(msg)) return "appcheck";
-  if (/quota|429|resource.?exhausted|rate/i.test(msg)) return "quota";
-  if (/not.?found|404|is not supported|no longer available/i.test(msg)) return "model";
-  if (/network|failed to fetch/i.test(msg)) return "network";
-  return "other";
-}
-async function identify(blob) {
-  const { m, ai } = await aiInit();
-  const image = { inlineData: { data: await blobToB64(blob), mimeType: blob.type || "image/jpeg" } };
-  let lastErr = null;
-  for (const name of MODELS) {
-    try {
-      const model = m.getGenerativeModel(ai, { model: name, generationConfig: { responseMimeType: "application/json", temperature: 0.1 } });
-      const out = await model.generateContent([PROMPT, image]);
-      const text = out.response.text().replace(/^```(?:json)?|```$/g, "").trim();
-      const j = JSON.parse(text);
-      return {
-        artist: j.artist ? String(j.artist).trim() : "", album: j.album ? String(j.album).trim() : "",
-        format: j.format === "LP" || j.format === "CD" ? j.format : null,
-        barcode: j.barcode ? String(j.barcode).replace(/\D/g, "") : "", catno: j.catno || "",
-        confidence: j.confidence || "low",
-      };
-    } catch (e) {
-      lastErr = e;
-      if (aiErr(e) !== "model") break; // bare prøv neste modell hvis modellen ikke finnes
-    }
-  }
-  const err = new Error(aiErr(lastErr)); err.cause = lastErr; throw err;
-}
-
 /* ---------------- Oppstart ---------------- */
 async function init() {
   const bannerBtn = $("cloudBannerLogin"), bannerX = $("cloudBannerClose");
@@ -270,7 +212,6 @@ async function init() {
     ]);
     A = authMod; F = fsMod;
     const app = appMod.initializeApp(firebaseConfig);
-    fbApp = app;
     auth = A.getAuth(app);
     try {
       db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
@@ -281,7 +222,6 @@ async function init() {
   }
   A.getRedirectResult(auth).catch((e) => PH().toast(loginErr(e)));
   window.PH.cloud = { save, remove };
-  window.PH.ai = { identify };
   A.onAuthStateChanged(auth, (u) => {
     const changed = (u && u.uid) !== (user && user.uid);
     user = u || null; logoutArmed = false; deleteArmed = false;
