@@ -472,6 +472,7 @@
     const dupes = findDupes($("fArtist").value, $("fAlbum").value, state.editing && state.editing.id);
     const dupNote = dupes.length ? " Obs: " + dupText(dupes) : "";
     if (c) { state.coverBlob = c.blob; state.coverUrl = c.url; state.coverChanged = true; showPhoto(c.blob ? URL.createObjectURL(c.blob) : c.url); updateAdjust(); setFind("Fylt ut. Sjekk og trykk Lagre." + edNote + dupNote, !!dupes.length); }
+    else if (state.coverChanged && state.coverBlob) setFind("Fylt ut. Bruker bildet ditt som cover." + edNote + dupNote, !!dupes.length);
     else setFind("Fylt ut. Fant ikke cover, så ta gjerne et eget bilde." + edNote + dupNote, !!dupes.length);
   }
   async function doBarcode(code) {
@@ -1086,6 +1087,49 @@
   $("ov").addEventListener("click", (e) => { if (e.target === $("ov")) closeForm(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("ov").hidden) closeForm(); });
   $("scanBtn").onclick = startScan;
+
+  /* ---------------- Ta bilde av coveret: Gemini leser coveret, Discogs finner plata ---------------- */
+  setInterval(() => { $("aiPhotoBtn").hidden = !(window.PH && window.PH.ai); }, 1000);
+  $("aiPhoto").addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
+    stopScan(); $("manualCode").hidden = true; $("results").textContent = "";
+    let small;
+    try { small = await shrink(f, 1024, 0.85); } catch (err) { setFind("Bildet kunne ikke leses.", true); return; }
+    // Bildet brukes som cover hvis databasen ikke har et
+    state.origBlob = f;
+    try { setCover(await shrink(f, 700, 0.85)); } catch (err) {}
+    setFind("Leser coveret …");
+    let r;
+    try { r = await window.PH.ai.identify(small); }
+    catch (err) {
+      const why = err && err.message;
+      setFind(why === "quota" ? "Grensen for bildegjenkjenning i dag er nådd. Prøv i morgen, eller skann strekkoden."
+        : why === "appcheck" ? "Bildegjenkjenning er ikke ferdig satt opp (App Check). Skann strekkoden eller søk i mellomtiden."
+        : why === "network" ? "Ingen nettforbindelse. Prøv igjen når du er på nett."
+        : "Klarte ikke å lese coveret. Prøv et nytt bilde med godt lys, eller skann strekkoden.", true);
+      console.warn("Bildegjenkjenning feilet", err && err.cause);
+      return;
+    }
+    if (r.barcode && r.barcode.length >= 8) {
+      setFind(`Fant strekkode ${r.barcode} på bildet …`);
+      $("codeInput").value = r.barcode;
+      try { const list = await lookupBarcode(r.barcode); if (list.length) { if (r.format) list.forEach((o) => { o.format = o.format || r.format; }); if (list.length === 1) await choose(list[0]); else { setFind("Flere treff. Velg riktig album:"); showResults(list); } return; } } catch (err) {}
+    }
+    if (!r.artist && !r.album) { setFind("Fant ikke artist eller album på bildet. Prøv et nytt bilde, eller skann strekkoden.", true); return; }
+    if (r.format && !state.editing) setFormFmts([r.format]);
+    $("searchBox").hidden = false; $("sArtist").value = r.artist; $("sAlbum").value = r.album;
+    setFind(`Ser ut som ${[r.artist, r.album].filter(Boolean).join(" – ")}. Søker …`);
+    try {
+      const list = await searchAlbum(r.artist, r.album);
+      if (!list.length) {
+        $("fArtist").value = r.artist; $("fAlbum").value = r.album;
+        setFind(`Ser ut som «${r.album}» av ${r.artist}, men fant den ikke i databasene. Feltene er fylt ut, sjekk og trykk Lagre.`);
+        return;
+      }
+      setFind(`Ser ut som ${[r.artist, r.album].filter(Boolean).join(" – ")}${r.confidence === "low" ? " (usikkert)" : ""}. Velg riktig utgave:`);
+      showResults(list);
+    } catch (err) { setFind(netErr(err), true); }
+  });
   $("stopScan").onclick = stopScan;
   $("searchToggle").onclick = () => {
     stopScan(); $("manualCode").hidden = true; const sb = $("searchBox"); sb.hidden = !sb.hidden;
